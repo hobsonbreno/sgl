@@ -16,7 +16,7 @@ spec:
           type: Unconfined
       containers:
       - name: market-intelligence
-        image: hobson007breno/sgl-market-intelligence:9a15bc3
+        image: hobson007breno/sgl-market-intelligence:210b558
         ports:
         - containerPort: 7010
         env:

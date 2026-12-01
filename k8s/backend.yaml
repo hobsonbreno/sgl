@@ -16,7 +16,7 @@ spec:
           type: Unconfined
       containers:
       - name: backend
-        image: hobson007breno/sgl-backend:9a15bc3
+        image: hobson007breno/sgl-backend:210b558
         ports:
         - containerPort: 3000
         env:
