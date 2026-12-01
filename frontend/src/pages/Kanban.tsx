@@ -524,7 +524,7 @@ export default function Kanban() {
           "https://actions.google.com/sounds/v1/alarms/alarm_clock.ogg",
         );
         audio.play().catch((e) => console.log("Audio autoplay blocked", e));
-      } catch (_e) {
+      } catch {
         // Ignora
       }
     });

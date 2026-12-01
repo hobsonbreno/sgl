@@ -392,28 +392,35 @@ export class CotacaoService {
     );
 
     const existingEntry = fIdx >= 0 ? item.precosFornecedores[fIdx] : null;
-    const precoCustoAnterior = existingEntry?.precoUnitario ?? precoData.precoUnitario;
+    const precoCustoAnterior =
+      existingEntry?.precoUnitario ?? precoData.precoUnitario;
 
     const precoCustoContrato =
-      precoData.precoCustoContrato !== undefined && precoData.precoCustoContrato > 0
+      precoData.precoCustoContrato !== undefined &&
+      precoData.precoCustoContrato > 0
         ? precoData.precoCustoContrato
-        : existingEntry?.precoCustoContrato && existingEntry.precoCustoContrato > 0
+        : existingEntry?.precoCustoContrato &&
+            existingEntry.precoCustoContrato > 0
           ? existingEntry.precoCustoContrato
           : precoCustoAnterior > 0
             ? precoCustoAnterior
             : precoData.precoUnitario;
 
     const valorFechadoOrgao =
-      precoData.valorFechadoOrgao !== undefined && precoData.valorFechadoOrgao > 0
+      precoData.valorFechadoOrgao !== undefined &&
+      precoData.valorFechadoOrgao > 0
         ? precoData.valorFechadoOrgao
-        : existingEntry?.valorFechadoOrgao && existingEntry.valorFechadoOrgao > 0
+        : existingEntry?.valorFechadoOrgao &&
+            existingEntry.valorFechadoOrgao > 0
           ? existingEntry.valorFechadoOrgao
           : prodDoc?.valorVencedor || prodDoc?.valorNossoLance || 0;
 
     const valorOfertadoOrgao =
-      precoData.valorOfertadoOrgao !== undefined && precoData.valorOfertadoOrgao > 0
+      precoData.valorOfertadoOrgao !== undefined &&
+      precoData.valorOfertadoOrgao > 0
         ? precoData.valorOfertadoOrgao
-        : existingEntry?.valorOfertadoOrgao && existingEntry.valorOfertadoOrgao > 0
+        : existingEntry?.valorOfertadoOrgao &&
+            existingEntry.valorOfertadoOrgao > 0
           ? existingEntry.valorOfertadoOrgao
           : valorFechadoOrgao;
 
@@ -476,7 +483,9 @@ export class CotacaoService {
         : 0;
     const percentualLucroContrato =
       precoCustoContrato > 0
-        ? Number(((lucroContratoUnitario / precoCustoContrato) * 100).toFixed(2))
+        ? Number(
+            ((lucroContratoUnitario / precoCustoContrato) * 100).toFixed(2),
+          )
         : 0;
     const resultadoAtualUnitario =
       valorFechadoOrgao > 0 && precoData.precoUnitario > 0
@@ -494,9 +503,11 @@ export class CotacaoService {
           : 0;
 
     const valorVendaReajuste =
-      precoData.valorVendaReajuste !== undefined && precoData.valorVendaReajuste > 0
+      precoData.valorVendaReajuste !== undefined &&
+      precoData.valorVendaReajuste > 0
         ? precoData.valorVendaReajuste
-        : existingEntry?.valorVendaReajuste && existingEntry.valorVendaReajuste > 0
+        : existingEntry?.valorVendaReajuste &&
+            existingEntry.valorVendaReajuste > 0
           ? existingEntry.valorVendaReajuste
           : valorSugeridoReajuste;
 
@@ -520,7 +531,8 @@ export class CotacaoService {
     const novoRegistroHist = {
       data: dataAtualizacao,
       tipo:
-        precoData.registrarReajuste || precoData.precoUnitario > precoCustoContrato
+        precoData.registrarReajuste ||
+        precoData.precoUnitario > precoCustoContrato
           ? 'REAJUSTE_MERCADO'
           : 'COTACAO_INICIAL',
       motivoContrato,
@@ -539,8 +551,7 @@ export class CotacaoService {
         precoData.quantidadeEntregue ?? existingEntry?.quantidadeEntregue,
       dataAssinaturaContrato,
       informe: informeGerado || precoData.observacao,
-      chatNegociacao:
-        precoData.chatNegociacao ?? existingEntry?.chatNegociacao,
+      chatNegociacao: precoData.chatNegociacao ?? existingEntry?.chatNegociacao,
     };
 
     if (fIdx >= 0 && precoData.limparReajuste) {
@@ -612,7 +623,8 @@ export class CotacaoService {
         item.precosFornecedores[fIdx].quantidadeEntregue =
           precoData.quantidadeEntregue;
       }
-      item.precosFornecedores[fIdx].dataUltimaAtualizacaoCusto = dataAtualizacao;
+      item.precosFornecedores[fIdx].dataUltimaAtualizacaoCusto =
+        dataAtualizacao;
       if (informeGerado)
         item.precosFornecedores[fIdx].informeReajuste = informeGerado;
       if (precoData.chatNegociacao !== undefined)
@@ -640,8 +652,16 @@ export class CotacaoService {
           const lastEntry = histArr[lastIdx];
           const lastIsAdjustment =
             lastEntry &&
-            (Math.abs(Number(lastEntry.precoCustoAtual || 0) - precoCustoContrato) > 0.0001 ||
-              Math.abs(Number(lastEntry.valorVendaReajuste || lastEntry.valorFechadoOrgao || 0) - valorFechadoOrgao) > 0.0001);
+            (Math.abs(
+              Number(lastEntry.precoCustoAtual || 0) - precoCustoContrato,
+            ) > 0.0001 ||
+              Math.abs(
+                Number(
+                  lastEntry.valorVendaReajuste ||
+                    lastEntry.valorFechadoOrgao ||
+                    0,
+                ) - valorFechadoOrgao,
+              ) > 0.0001);
           if (lastIsAdjustment) {
             histArr[lastIdx] = novoRegistroHist;
           } else {
@@ -692,17 +712,15 @@ export class CotacaoService {
       try {
         const pId = (item.produtoId as any)?._id || item.produtoId;
         if (pId) {
-          await this.connection
-            .collection('produtos')
-            .updateOne(
-              { _id: new mongoose.Types.ObjectId(pId.toString()) },
-              {
-                $set: {
-                  valorNossoLance: precoData.valorFechadoOrgao,
-                  valorVencedor: precoData.valorFechadoOrgao,
-                },
+          await this.connection.collection('produtos').updateOne(
+            { _id: new mongoose.Types.ObjectId(pId.toString()) },
+            {
+              $set: {
+                valorNossoLance: precoData.valorFechadoOrgao,
+                valorVencedor: precoData.valorFechadoOrgao,
               },
-            );
+            },
+          );
         }
       } catch {
         // ignore
@@ -813,12 +831,16 @@ export class CotacaoService {
     ) {
       const pfCurrent = fIdx >= 0 ? item.precosFornecedores[fIdx] : null;
       await this.fornecedorService.updateProdutoBase(item.descricaoItem, {
-        nossoLanceOficial: valorFechadoOrgao > 0 ? valorFechadoOrgao : undefined,
+        nossoLanceOficial:
+          valorFechadoOrgao > 0 ? valorFechadoOrgao : undefined,
         precoCustoContrato,
         precoCustoAtual: precoData.precoUnitario,
-        valorOfertadoOrgao: valorOfertadoOrgao > 0 ? valorOfertadoOrgao : undefined,
-        valorFechadoOrgao: valorFechadoOrgao > 0 ? valorFechadoOrgao : undefined,
-        valorVendaReajuste: valorVendaReajuste > 0 ? valorVendaReajuste : undefined,
+        valorOfertadoOrgao:
+          valorOfertadoOrgao > 0 ? valorOfertadoOrgao : undefined,
+        valorFechadoOrgao:
+          valorFechadoOrgao > 0 ? valorFechadoOrgao : undefined,
+        valorVendaReajuste:
+          valorVendaReajuste > 0 ? valorVendaReajuste : undefined,
         motivoContrato,
         dataAssinaturaContrato,
         dataUltimoReajuste: dataAtualizacao,
@@ -827,8 +849,10 @@ export class CotacaoService {
         pregaoNumero,
         numeroItem: item.numeroItem,
         quantidadeContratada: item.quantidade || 1,
-        quantidadeEntregue: pfCurrent?.quantidadeEntregue ?? precoData.quantidadeEntregue,
-        entregasContrato: pfCurrent?.entregasContrato ?? precoData.entregasContrato,
+        quantidadeEntregue:
+          pfCurrent?.quantidadeEntregue ?? precoData.quantidadeEntregue,
+        entregasContrato:
+          pfCurrent?.entregasContrato ?? precoData.entregasContrato,
         fornecedorId: precoData.fornecedorId,
         fornecedorNome: fornDoc?.razaoSocial,
         fornecedorCnpj: fornDoc?.cnpj,

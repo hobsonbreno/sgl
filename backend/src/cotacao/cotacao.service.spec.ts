@@ -41,7 +41,10 @@ describe('CotacaoService', () => {
         CotacaoService,
         { provide: getModelToken(Cotacao.name), useValue: mockModel },
         { provide: FornecedorService, useValue: mockFornecedorService },
-        { provide: SupplierDiscoveryService, useValue: { discoverSuppliersForProduct: jest.fn() } },
+        {
+          provide: SupplierDiscoveryService,
+          useValue: { discoverSuppliersForProduct: jest.fn() },
+        },
         { provide: getConnectionToken(), useValue: mockConnection },
         { provide: CotacaoGateway, useValue: mockGateway },
       ],

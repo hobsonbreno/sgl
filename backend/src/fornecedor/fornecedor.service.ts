@@ -241,8 +241,7 @@ export class FornecedorService {
       chatNegociacao?: string;
     },
   ): Promise<void> {
-    const dataRegistro =
-      this.parseSafeDate(itemData.data, true) || new Date();
+    const dataRegistro = this.parseSafeDate(itemData.data, true) || new Date();
     const dataAssinatura = this.parseSafeDate(
       itemData.dataAssinaturaContrato,
       false,
@@ -255,7 +254,9 @@ export class FornecedorService {
           fornecedor_historico_precos: {
             ...itemData,
             data: dataRegistro,
-            ...(dataAssinatura ? { dataAssinaturaContrato: dataAssinatura } : {}),
+            ...(dataAssinatura
+              ? { dataAssinaturaContrato: dataAssinatura }
+              : {}),
           },
         },
       },
@@ -320,9 +321,7 @@ export class FornecedorService {
         const allCots = await cotColl
           .find({ 'itens.0': { $exists: true } })
           .toArray();
-        const opIds = allCots
-          .map((c: any) => c.oportunidadeId)
-          .filter(Boolean);
+        const opIds = allCots.map((c: any) => c.oportunidadeId).filter(Boolean);
         const ops =
           opIds.length > 0
             ? await opColl.find({ _id: { $in: opIds } }).toArray()
@@ -374,7 +373,10 @@ export class FornecedorService {
           );
           const prodByNum = new Map<number, any>();
           for (const p of prodDocs) {
-            if (p.numeroItem && (!prodByNum.has(p.numeroItem) || p.valorNossoLance > 0)) {
+            if (
+              p.numeroItem &&
+              (!prodByNum.has(p.numeroItem) || p.valorNossoLance > 0)
+            ) {
               prodByNum.set(Number(p.numeroItem), p);
             }
           }
@@ -425,9 +427,7 @@ export class FornecedorService {
             if (pfs.length === 0 && !lanceOficial) continue;
 
             // Somente traz para a Base de Contratos & Reajuste os itens onde fomos selecionados/homologados ou assinamos contrato
-            const vencNome = String(
-              pDoc?.vencedorNome || it.vencedorNome || '',
-            )
+            const vencNome = String(pDoc?.vencedorNome || it.vencedorNome || '')
               .toUpperCase()
               .normalize('NFD')
               .replace(/[\u0300-\u036f]/g, '');
@@ -477,7 +477,8 @@ export class FornecedorService {
             if (lanceOficial && !prodEntry.nossoLanceFromProd) {
               prodEntry.nossoLanceFromProd = lanceOficial;
             }
-            if (orgaoNome && !prodEntry.orgaoNome) prodEntry.orgaoNome = orgaoNome;
+            if (orgaoNome && !prodEntry.orgaoNome)
+              prodEntry.orgaoNome = orgaoNome;
             if (uasg && !prodEntry.uasg) prodEntry.uasg = uasg;
             if (pregaoNumero && !prodEntry.pregaoNumero)
               prodEntry.pregaoNumero = pregaoNumero;
@@ -520,7 +521,8 @@ export class FornecedorService {
                 desclassificado: pf.desclassificado,
                 site: fornInfo?.site,
                 portifolio: fornInfo?.portifolio,
-                data: pf.dataUltimaAtualizacaoCusto || cot.updatedAt || new Date(),
+                data:
+                  pf.dataUltimaAtualizacaoCusto || cot.updatedAt || new Date(),
                 oportunidadeId: cot.oportunidadeId?.toString(),
                 tipoRegistro:
                   cAtual > cContrato ? 'REAJUSTE_MERCADO' : 'COTACAO_ATUAL',
@@ -596,8 +598,7 @@ export class FornecedorService {
           : undefined;
         const itemKey = getMapKey(pNome, hist.numeroItem);
         const targetKey =
-          existingKeyByNum ||
-          (produtosMap.has(itemKey) ? itemKey : pNome);
+          existingKeyByNum || (produtosMap.has(itemKey) ? itemKey : pNome);
 
         if (!produtosMap.has(targetKey)) {
           // Só cria a partir do histórico de fornecedores se tiver vínculo de contrato assinado e número de item homologado
@@ -807,9 +808,7 @@ export class FornecedorService {
       );
 
       const motivoContrato =
-        campea?.motivoContrato ||
-        intel?.motivoContrato ||
-        'REAJUSTE_PRECO';
+        campea?.motivoContrato || intel?.motivoContrato || 'REAJUSTE_PRECO';
 
       const dataAssinaturaContrato =
         campea?.dataAssinaturaContrato ??
@@ -819,16 +818,10 @@ export class FornecedorService {
         null;
 
       const dataUltimoReajuste =
-        campea?.data ??
-        intel?.dataUltimoReajuste ??
-        latestEntry?.data ??
-        null;
+        campea?.data ?? intel?.dataUltimoReajuste ?? latestEntry?.data ?? null;
 
       const orgaoNome =
-        prod.orgaoNome ??
-        intel?.orgaoNome ??
-        latestEntry?.orgaoNome ??
-        null;
+        prod.orgaoNome ?? intel?.orgaoNome ?? latestEntry?.orgaoNome ?? null;
       const uasg = prod.uasg ?? intel?.uasg ?? latestEntry?.uasg ?? null;
       const pregaoNumero =
         prod.pregaoNumero ??
@@ -860,8 +853,11 @@ export class FornecedorService {
                 precoCustoContrato,
               precoCustoAnterior: hc.precoCustoAnterior,
               precoCustoAtual:
-                this.pickPos(hc.precoCustoAtual, hc.precoUnitario, precoCustoAtual) ??
-                precoCustoAtual,
+                this.pickPos(
+                  hc.precoCustoAtual,
+                  hc.precoUnitario,
+                  precoCustoAtual,
+                ) ?? precoCustoAtual,
               valorOfertadoOrgao:
                 this.pickPos(hc.valorOfertadoOrgao, valorOfertadoOrgao) ??
                 valorOfertadoOrgao,
@@ -892,8 +888,11 @@ export class FornecedorService {
         ...prod,
         campea,
         nossoLanceOficial:
-          this.pickPos(prod.nossoLanceFromProd, intel?.nossoLanceOficial, valorFechadoOrgao) ??
-          null,
+          this.pickPos(
+            prod.nossoLanceFromProd,
+            intel?.nossoLanceOficial,
+            valorFechadoOrgao,
+          ) ?? null,
         valorCampeaoLicitacao: intel?.valorCampeaoLicitacao || null,
         precoCustoContrato,
         precoCustoAtual,
@@ -929,10 +928,7 @@ export class FornecedorService {
           latestEntry?.razaoSocial ??
           null,
         fornecedorCnpj:
-          campea?.cnpj ??
-          intel?.fornecedorCnpj ??
-          latestEntry?.cnpj ??
-          null,
+          campea?.cnpj ?? intel?.fornecedorCnpj ?? latestEntry?.cnpj ?? null,
         informeUltimoReajuste:
           campea?.informe ??
           intel?.informeUltimoReajuste ??
@@ -1192,7 +1188,9 @@ export class FornecedorService {
         0,
       );
       doc.quantidadeEntregue =
-        somaEntregas > 0 ? somaEntregas : (data.quantidadeEntregue ?? doc.quantidadeEntregue);
+        somaEntregas > 0
+          ? somaEntregas
+          : (data.quantidadeEntregue ?? doc.quantidadeEntregue);
     } else if (data.quantidadeEntregue !== undefined) {
       doc.quantidadeEntregue = data.quantidadeEntregue;
     }
@@ -1224,9 +1222,7 @@ export class FornecedorService {
           ? Number(((lucroContratoUnitario / cContrato) * 100).toFixed(2))
           : 0;
       const resultadoAtualUnitario =
-        vFechado > 0 && cAtual > 0
-          ? Number((vFechado - cAtual).toFixed(4))
-          : 0;
+        vFechado > 0 && cAtual > 0 ? Number((vFechado - cAtual).toFixed(4)) : 0;
       const valorSugeridoReajuste =
         doc.valorVendaReajuste && doc.valorVendaReajuste > 0
           ? doc.valorVendaReajuste
@@ -1255,9 +1251,7 @@ export class FornecedorService {
       doc.historicoReajustes.push({
         data: dataEvento,
         tipo:
-          cAtual > cContrato
-            ? 'REAJUSTE_MERCADO'
-            : 'ATUALIZACAO_NEGOCIACAO',
+          cAtual > cContrato ? 'REAJUSTE_MERCADO' : 'ATUALIZACAO_NEGOCIACAO',
         motivoContrato: doc.motivoContrato || 'REAJUSTE_PRECO',
         fornecedorId: data.fornecedorId,
         fornecedorNome: doc.fornecedorNome,

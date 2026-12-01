@@ -41,7 +41,10 @@ describe('FornecedorService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         FornecedorService,
-        { provide: getModelToken(Fornecedor.name), useValue: mockFornecedorModel },
+        {
+          provide: getModelToken(Fornecedor.name),
+          useValue: mockFornecedorModel,
+        },
         { provide: getModelToken(ProdutoBase.name), useValue: mockIntelModel },
         { provide: getConnectionToken(), useValue: mockConnection },
         { provide: FornecedorGateway, useValue: mockGateway },
