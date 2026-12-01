@@ -16,7 +16,7 @@ spec:
           type: Unconfined
       containers:
       - name: frontend
-        image: hobson007breno/sgl-frontend:210b558
+        image: hobson007breno/sgl-frontend:bf6a616
         ports:
         - containerPort: 80
 ---

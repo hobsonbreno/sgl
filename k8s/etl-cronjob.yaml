@@ -20,7 +20,7 @@ spec:
               type: Unconfined
           containers:
           - name: sgl-etl
-            image: hobson007breno/sgl-backend:210b558
+            image: hobson007breno/sgl-backend:bf6a616
             command:
             - npm
             - run
