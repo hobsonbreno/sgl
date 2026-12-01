@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { PncpContratacaoRawDto } from '../../dtos/pncp.dto';
 import { catchError, firstValueFrom, of } from 'rxjs';
-import { AxiosError } from 'axios';
+import { AxiosError, AxiosRequestConfig } from 'axios';
 
 export interface FiltroBuscaDto {
   dataInicial: string; // AAAAMMDD
@@ -26,18 +26,53 @@ export class PncpClientService {
   private readonly MAX_BACKGROUND = 2; // Semáforo global para itens/resultados
   private readonly MIN_DELAY = 150;
 
-  private async waitForCapacity(isBackground = false): Promise<void> {
+  private createAbortError(): Error {
+    const err: any = new Error('Ciclo abortado por timeout.');
+    err.name = 'CicloAbortadoError';
+    return err;
+  }
+
+  private sleep(ms: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) {
+      return Promise.reject(this.createAbortError());
+    }
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(this.createAbortError());
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  private async waitForCapacity(
+    isBackground = false,
+    signal?: AbortSignal,
+  ): Promise<void> {
     while (true) {
+      if (signal?.aborted) {
+        throw this.createAbortError();
+      }
       if (this.activeRequests < this.MAX_CONCURRENT) {
         if (!isBackground) break;
         if (isBackground && this.backgroundRequests < this.MAX_BACKGROUND)
           break;
       }
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await this.sleep(50, signal);
     }
     this.activeRequests++;
     if (isBackground) this.backgroundRequests++;
-    await new Promise((resolve) => setTimeout(resolve, this.MIN_DELAY));
+    try {
+      await this.sleep(this.MIN_DELAY, signal);
+    } catch (err) {
+      this.activeRequests--;
+      if (isBackground) this.backgroundRequests--;
+      throw err;
+    }
   }
 
   constructor(private readonly httpService: HttpService) {}
@@ -46,13 +81,18 @@ export class PncpClientService {
     url: string,
     params?: any,
     isBackground = false,
+    signal?: AbortSignal,
   ): Promise<T> {
     const maxTentativas = 5;
     let tentativa = 1;
 
     while (tentativa <= maxTentativas) {
+      if (signal?.aborted) {
+        throw this.createAbortError();
+      }
+
       const queueWaitStart = Date.now();
-      await this.waitForCapacity(isBackground);
+      await this.waitForCapacity(isBackground, signal);
       const queueWaitMs = Date.now() - queueWaitStart;
 
       this.logger.log(
@@ -64,8 +104,12 @@ export class PncpClientService {
       let errorEncountered: any;
 
       try {
+        const axiosConfig: AxiosRequestConfig = { params, timeout: 60000 };
+        if (signal) {
+          axiosConfig.signal = signal;
+        }
         response = await firstValueFrom(
-          this.httpService.get(url, { params, timeout: 60000 }).pipe(
+          this.httpService.get(url, axiosConfig).pipe(
             catchError((error: AxiosError) => {
               if (error.response && error.response.status === 404) {
                 return of({ data: null, status: 404 });
@@ -91,6 +135,14 @@ export class PncpClientService {
         return response?.data || null;
       }
 
+      if (
+        signal?.aborted ||
+        errorEncountered?.code === 'ERR_CANCELED' ||
+        errorEncountered?.name === 'CanceledError'
+      ) {
+        throw this.createAbortError();
+      }
+
       const status = errorEncountered.response?.status;
       const isRetriable = !status || status === 429 || status >= 500;
 
@@ -102,7 +154,7 @@ export class PncpClientService {
       this.logger.warn(
         `[PNCP_QUEUE] Falha retentável (${status || errorEncountered.code || errorEncountered.message}) em ${url}. Aguardando ${backoff / 1000}s FORA DO SLOT...`,
       );
-      await new Promise((resolve) => setTimeout(resolve, backoff));
+      await this.sleep(backoff, signal);
       tentativa++;
     }
 
@@ -130,9 +182,7 @@ export class PncpClientService {
 
     while (pagina <= totalPaginas) {
       if (signal?.aborted) {
-        const err: any = new Error('Ciclo abortado por timeout.');
-        err.name = 'CicloAbortadoError';
-        throw err;
+        throw this.createAbortError();
       }
       const pageStart = Date.now();
       this.logger.log(
@@ -149,6 +199,8 @@ export class PncpClientService {
             pagina,
             tamanhoPagina: 50,
           },
+          false,
+          signal,
         );
 
         const durationMs = Date.now() - pageStart;
@@ -173,6 +225,11 @@ export class PncpClientService {
           }
         }
       } catch (error: any) {
+        if (error?.name === 'CicloAbortadoError' || signal?.aborted) {
+          throw error?.name === 'CicloAbortadoError'
+            ? error
+            : this.createAbortError();
+        }
         paginasComFalha++;
         const durationMs = Date.now() - pageStart;
         this.logger.error(
@@ -202,7 +259,10 @@ export class PncpClientService {
     return { resultados, parcial, paginasComFalha };
   }
 
-  async buscarItensDaContratacao(numeroControlePNCP: string): Promise<any[]> {
+  async buscarItensDaContratacao(
+    numeroControlePNCP: string,
+    signal?: AbortSignal,
+  ): Promise<any[]> {
     this.logger.log(`Buscando itens para a contratação: ${numeroControlePNCP}`);
     const parts = numeroControlePNCP.split('-');
     if (parts.length < 3) {
@@ -221,19 +281,16 @@ export class PncpClientService {
     const cnpj = splitDash[0];
     const sequencial = splitDash[2];
 
-    const baseUrlConsulta = `https://pncp.gov.br/api/consulta/v1/orgaos/${cnpj}/compras/${ano}/${sequencial}/itens`;
+    // A API de consulta (/api/consulta/v1/.../itens) passou a retornar HTTP 403 com ~14s de latência.
+    // A API oficial de integração (/api/pncp/v1/.../itens) responde HTTP 200 em ~200ms e aceita tamanhoPagina=500.
     const baseUrlPncp = `https://pncp.gov.br/api/pncp/v1/orgaos/${cnpj}/compras/${ano}/${sequencial}/itens`;
 
     try {
-      let todosItens = await this.executarBuscaPaginada(baseUrlConsulta);
-      if (todosItens.length === 0) {
-        this.logger.log(
-          `API de consulta retornou 0 itens para ${numeroControlePNCP}. Tentando API de integração PNCP.`,
-        );
-        todosItens = await this.executarBuscaPaginada(baseUrlPncp);
+      return await this.executarBuscaPaginada(baseUrlPncp, signal, 500);
+    } catch (e: any) {
+      if (e?.name === 'CicloAbortadoError' || signal?.aborted) {
+        throw e?.name === 'CicloAbortadoError' ? e : this.createAbortError();
       }
-      return todosItens;
-    } catch (e) {
       this.logger.error(
         `Erro ao buscar itens de ${numeroControlePNCP}: ${e.message}`,
       );
@@ -241,22 +298,33 @@ export class PncpClientService {
     }
   }
 
-  private async executarBuscaPaginada(baseUrl: string): Promise<any[]> {
+  private async executarBuscaPaginada(
+    baseUrl: string,
+    signal?: AbortSignal,
+    tamanhoPagina = 500,
+  ): Promise<any[]> {
     let todosItens: any[] = [];
     let pagina = 1;
-    const tamanhoPagina = 50;
     let temMais = true;
 
     while (temMais) {
+      if (signal?.aborted) {
+        throw this.createAbortError();
+      }
       const url = `${baseUrl}?pagina=${pagina}&tamanhoPagina=${tamanhoPagina}`;
       const dataPayload = await this.enfileirarRequisicao<any>(
         url,
         undefined,
         true,
+        signal,
       );
 
       const itensDaPagina =
-        dataPayload && dataPayload.data ? dataPayload.data : dataPayload || [];
+        dataPayload && Array.isArray(dataPayload.data)
+          ? dataPayload.data
+          : Array.isArray(dataPayload)
+            ? dataPayload
+            : [];
       todosItens = todosItens.concat(itensDaPagina);
 
       if (itensDaPagina.length < tamanhoPagina) {
@@ -287,7 +355,7 @@ export class PncpClientService {
     const cnpj = splitDash[0];
     const sequencial = splitDash[2];
 
-    const baseUrl = `https://pncp.gov.br/api/consulta/v1/orgaos/${cnpj}/compras/${ano}/${sequencial}/itens/${numeroItem}/resultados`;
+    const baseUrl = `https://pncp.gov.br/api/pncp/v1/orgaos/${cnpj}/compras/${ano}/${sequencial}/itens/${numeroItem}/resultados`;
 
     try {
       let todosResultados: any[] = [];
@@ -299,7 +367,11 @@ export class PncpClientService {
         const url = `${baseUrl}?pagina=${pagina}&tamanhoPagina=${tamanhoPagina}`;
         const data = await this.enfileirarRequisicao<any>(url, undefined, true);
 
-        const resultadosDaPagina = data || [];
+        const resultadosDaPagina = Array.isArray(data)
+          ? data
+          : data && Array.isArray(data.data)
+            ? data.data
+            : [];
         todosResultados = todosResultados.concat(resultadosDaPagina);
 
         if (resultadosDaPagina.length < tamanhoPagina) {
@@ -309,7 +381,7 @@ export class PncpClientService {
         }
       }
       return todosResultados;
-    } catch (e) {
+    } catch (e: any) {
       if (e.response && e.response.status === 404) {
         // Normal se não houver resultado ainda
         return [];

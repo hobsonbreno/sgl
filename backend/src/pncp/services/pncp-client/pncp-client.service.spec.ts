@@ -2,7 +2,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { PncpClientService } from './pncp-client.service';
 import { HttpService } from '@nestjs/axios';
-import { throwError, Observable } from 'rxjs';
+import { throwError, Observable, of } from 'rxjs';
 import { AxiosError } from 'axios';
 
 describe('PncpClientService', () => {
@@ -142,5 +142,70 @@ describe('PncpClientService', () => {
     expect(error).toBeDefined();
     expect(httpService.get).toHaveBeenCalledTimes(1);
     expect((service as any).activeRequests).toBe(0);
+  });
+
+  it('e) buscarItensDaContratacao usa /api/pncp/v1 com tamanhoPagina=500 e não chama /api/consulta', async () => {
+    jest.useRealTimers();
+    httpService.get.mockReturnValue(
+      of({
+        data: [{ numeroItem: 1, descricao: 'Arroz tipo 1' }],
+        status: 200,
+      }) as any,
+    );
+
+    const itens = await service.buscarItensDaContratacao(
+      '07954480000179-1-026410/2025',
+    );
+
+    expect(itens).toHaveLength(1);
+    expect(httpService.get).toHaveBeenCalledTimes(1);
+    const calledUrl = httpService.get.mock.calls[0][0];
+    expect(calledUrl).toBe(
+      'https://pncp.gov.br/api/pncp/v1/orgaos/07954480000179/compras/2025/026410/itens?pagina=1&tamanhoPagina=500',
+    );
+    expect(calledUrl).not.toContain('/api/consulta/');
+    expect((service as any).activeRequests).toBe(0);
+    expect((service as any).backgroundRequests).toBe(0);
+
+    jest.useFakeTimers();
+  });
+
+  it('f) buscarResultadosDoItem usa /api/pncp/v1 e tolera 204 vazio', async () => {
+    jest.useRealTimers();
+    httpService.get.mockReturnValue(of({ data: '', status: 204 }) as any);
+
+    const resultados = await service.buscarResultadosDoItem(
+      '07954480000179-1-026410/2025',
+      1,
+    );
+
+    expect(resultados).toEqual([]);
+    const calledUrl = httpService.get.mock.calls[0][0];
+    expect(calledUrl).toContain(
+      'https://pncp.gov.br/api/pncp/v1/orgaos/07954480000179/compras/2025/026410/itens/1/resultados',
+    );
+    expect((service as any).activeRequests).toBe(0);
+    expect((service as any).backgroundRequests).toBe(0);
+
+    jest.useFakeTimers();
+  });
+
+  it('g) AbortSignal interrompe buscarItensDaContratacao sem vazar slots', async () => {
+    jest.useRealTimers();
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      service.buscarItensDaContratacao(
+        '07954480000179-1-026410/2025',
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ name: 'CicloAbortadoError' });
+
+    expect(httpService.get).not.toHaveBeenCalled();
+    expect((service as any).activeRequests).toBe(0);
+    expect((service as any).backgroundRequests).toBe(0);
+
+    jest.useFakeTimers();
   });
 });

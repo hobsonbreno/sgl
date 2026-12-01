@@ -18,7 +18,7 @@ export class ComprasGovMonitorController {
     summary: 'Recebe dados interceptados para análise da API',
   })
   @ApiResponse({ status: 201, description: 'Dados processados com sucesso' })
-  async receiveSniffedData(@Body() data: any) {
+  receiveSniffedData(@Body() data: any) {
     this.logger.debug('🚀 [SNIFFER] Requisicao interceptada: ' + data?.url);
     if (data?.url?.includes('comprasnet')) {
       console.log(

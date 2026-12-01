@@ -751,7 +751,12 @@ export default function Dashboard() {
             <div style={{ padding: '2rem', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               {resumo.ultimaExecucaoBot.erros.map((erro: any, i: number) => {
                 const isObj = typeof erro === 'object' && erro !== null;
-                const contextoInfo = isObj ? erro.palavraChave || erro.contexto || 'N/A' : 'Erro Geral';
+                const perfilOrigem = isObj && erro.perfilNome
+                  ? `${erro.perfilNome}${erro.modalidade ? ` (Mod. ${erro.modalidade})` : ''}`
+                  : null;
+                const contextoInfo = isObj
+                  ? erro.palavraChave || erro.contexto || perfilOrigem || 'Bot PNCP'
+                  : 'Erro Geral';
                 const dataHora = isObj && erro.dataHora ? new Date(erro.dataHora).toLocaleString('pt-BR') : '';
                 const mensagem = isObj ? erro.mensagem : erro;
                 

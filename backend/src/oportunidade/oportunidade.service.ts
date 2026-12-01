@@ -7,7 +7,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { Cron } from '@nestjs/schedule';
 import { Oportunidade, OportunidadeDocument } from './oportunidade.schema';
 import {
   mapPncpParaOportunidade,
@@ -123,7 +123,10 @@ export class OportunidadeService {
     // Nunca excluir automaticamente oportunidade que já possui cotação/contrato negociado
     if (kanbanStatus === 'EXCLUIDA') {
       const cotacaoExistente = await this.cotacaoModel
-        .findOne({ oportunidadeId: id, 'itens.precosFornecedores.0': { $exists: true } })
+        .findOne({
+          oportunidadeId: id,
+          'itens.precosFornecedores.0': { $exists: true },
+        })
         .lean()
         .exec();
       if (cotacaoExistente) {
@@ -131,7 +134,8 @@ export class OportunidadeService {
           `Ignorando auto-exclusão da oportunidade ${id} pois possui cotação/contrato negociado.`,
         );
         const existing = await this.model.findById(id).exec();
-        if (!existing) throw new NotFoundException('Oportunidade não encontrada');
+        if (!existing)
+          throw new NotFoundException('Oportunidade não encontrada');
         return existing;
       }
     }
@@ -560,7 +564,9 @@ export class OportunidadeService {
     };
   }
 
-  @Cron(CronExpression.EVERY_4_HOURS)
+  // Roda a cada 4 horas em horários deslocados (01:30, 05:30, 09:30, 13:30, 17:30, 21:30)
+  // para não competir pelos slots do PNCP com o BotService (08:00, 12:00, 18:00) nem com o coletor das 03:00.
+  @Cron('30 1,5,9,13,17,21 * * *')
   async syncAllActiveOpportunities() {
     if (this.isSyncingAll) {
       this.logger.warn(
