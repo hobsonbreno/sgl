@@ -26,7 +26,10 @@ import {
 import { Orgao, OrgaoDocument } from '../orgao/orgao.schema';
 import { Produto, ProdutoDocument } from '../produto/produto.schema';
 import { PncpClientService } from '../pncp/services/pncp-client/pncp-client.service';
-import { mapPncpParaOportunidade } from '../pncp/dtos/pncp.dto';
+import {
+  mapPncpParaOportunidade,
+  PncpContratacaoRawDto,
+} from '../pncp/dtos/pncp.dto';
 import { ConfiguracaoService } from '../configuracao/configuracao.service';
 import { EventsService } from '../events/events.service';
 import { SyncFailureLoggerService } from '../observability/sync-failure-logger.service';
@@ -333,15 +336,39 @@ export class BotService implements OnApplicationBootstrap {
           }
         }
 
-        for (const raw of rawContratacoes) {
+        // Deduplica por numeroControlePNCP para evitar race condition no processamento concorrente
+        const seenControls = new Set<string>();
+        const contratacoesUnicas = rawContratacoes.filter((raw) => {
+          const ctrl = raw?.numeroControlePNCP;
+          if (!ctrl) return true;
+          if (seenControls.has(ctrl)) return false;
+          seenControls.add(ctrl);
+          return true;
+        });
+
+        const normalizar = (t: string) =>
+          (t || '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase()
+            .trim();
+
+        const processarContratacao = async (raw: PncpContratacaoRawDto) => {
+          if (signal?.aborted) {
+            return;
+          }
+
           try {
             const opDto = mapPncpParaOportunidade(raw);
-            const perfisMatched = [];
+            const perfisMatched: string[] = [];
 
             let itensDaCompra: any = null;
             let itensFetched = false;
 
             for (const pid of perfisIds) {
+              if (signal?.aborted) {
+                return;
+              }
               const stats = statsMap.get(pid);
               const perfil = stats.perfil;
 
@@ -396,12 +423,6 @@ export class BotService implements OnApplicationBootstrap {
 
               // ── FILTRO: Palavras-chave ──
               if (perfil.palavrasChave && perfil.palavrasChave.length > 0) {
-                const normalizar = (t: string) =>
-                  (t || '')
-                    .normalize('NFD')
-                    .replace(/[\u0300-\u036f]/g, '')
-                    .toLowerCase()
-                    .trim();
                 const objetoCompra = normalizar(opDto.objetoCompra);
 
                 let match = perfil.palavrasChave.some((p: string) => {
@@ -420,8 +441,15 @@ export class BotService implements OnApplicationBootstrap {
                       itensDaCompra =
                         await this.pncpClientService.buscarItensDaContratacao(
                           opDto.numeroControlePNCP,
+                          signal,
                         );
-                    } catch (err) {
+                    } catch (err: any) {
+                      if (
+                        err?.name === 'CicloAbortadoError' ||
+                        signal?.aborted
+                      ) {
+                        return;
+                      }
                       const errMsg =
                         err instanceof Error ? err.message : String(err);
                       this.logger.warn(
@@ -450,6 +478,10 @@ export class BotService implements OnApplicationBootstrap {
 
               stats.totalEncontrados++;
               perfisMatched.push(pid);
+            }
+
+            if (signal?.aborted) {
+              return;
             }
 
             // Se ao menos 1 perfil deu match, processa DB centralizado 1 única vez
@@ -503,7 +535,10 @@ export class BotService implements OnApplicationBootstrap {
                 }
               }
             }
-          } catch (itemErr) {
+          } catch (itemErr: any) {
+            if (itemErr?.name === 'CicloAbortadoError' || signal?.aborted) {
+              return;
+            }
             const numControle = raw?.numeroControlePNCP || 'desconhecido';
             await this.syncFailureLogger.registrarFalha({
               jobName: 'automacao-pncp',
@@ -513,8 +548,39 @@ export class BotService implements OnApplicationBootstrap {
                 itemErr instanceof Error ? itemErr : new Error(String(itemErr)),
               inputSnapshot: raw,
             });
-            continue;
           }
+        };
+
+        // Worker pool com concorrência controlada (alinhado ao MAX_BACKGROUND=2 do PncpClientService)
+        const concurrency = Math.min(2, Math.max(1, contratacoesUnicas.length));
+        let nextIndex = 0;
+        const workers = Array.from({ length: concurrency }, async () => {
+          while (nextIndex < contratacoesUnicas.length) {
+            if (signal?.aborted) {
+              return;
+            }
+            const current = nextIndex++;
+            await processarContratacao(contratacoesUnicas[current]);
+          }
+        });
+        await Promise.all(workers);
+
+        if (signal?.aborted) {
+          this.logger.warn(
+            `[BOT:ABORT] Modalidade ${modalidade} UF ${uf || 'BR'} interrompida por timeout durante processamento.`,
+          );
+          for (const pid of perfisIds) {
+            const stats = statsMap.get(pid);
+            stats.erros.push({
+              modalidade,
+              perfilNome: stats.perfil.nome,
+              mensagem:
+                'Ciclo abortado por timeout durante análise dos editais.',
+              dataHora: new Date(),
+            });
+          }
+          cicloAbortadoGlobal = true;
+          break;
         }
       } catch (err: any) {
         if (err.name === 'CicloAbortadoError') {
@@ -588,6 +654,12 @@ export class BotService implements OnApplicationBootstrap {
         this.zeroYieldCycles = 0;
       }
 
+      const jaTemErroAborto = erros.some(
+        (e: BotErroExecucao) =>
+          typeof e?.mensagem === 'string' &&
+          e.mensagem.toLowerCase().includes('ciclo abortado'),
+      );
+
       const execucao = await this.botExecucaoModel.create({
         correlationId,
         perfilBuscaId: perfil._id,
@@ -596,15 +668,18 @@ export class BotService implements OnApplicationBootstrap {
         totalNovos,
         duracaoMs,
         filtros,
-        erros: cicloAbortadoGlobal
-          ? [
-              ...erros,
-              {
-                mensagem: 'Ciclo abortado.',
-                dataHora: new Date(),
-              } as BotErroExecucao,
-            ]
-          : erros,
+        erros:
+          cicloAbortadoGlobal && !jaTemErroAborto
+            ? [
+                ...erros,
+                {
+                  perfilNome: perfil.nome,
+                  mensagem:
+                    'Ciclo abortado por timeout antes de concluir este perfil.',
+                  dataHora: new Date(),
+                } as BotErroExecucao,
+              ]
+            : erros,
       });
       resultados.push(execucao);
     }

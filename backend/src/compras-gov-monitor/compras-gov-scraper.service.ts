@@ -55,6 +55,35 @@ export class ComprasGovScraperService {
     });
   }
 
+  private isUnauthenticatedUrl(url: string): boolean {
+    return (
+      url.includes('sso.acesso.gov.br') ||
+      url.includes('acesso-nao-autorizado') ||
+      url.includes('loginPortal')
+    );
+  }
+
+  private async safeEvaluate<T>(page: Page, fn: () => T): Promise<T | null> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await page.evaluate(fn);
+      } catch (err: any) {
+        const msg = err?.message || String(err);
+        const isNavError =
+          msg.includes('Execution context was destroyed') ||
+          msg.includes('Cannot find context with specified id');
+        if (!isNavError || attempt === 1) {
+          throw err;
+        }
+        await page
+          .waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 10000 })
+          .catch(() => null);
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+    return null;
+  }
+
   async scrapeMinhasParticipacoes(): Promise<Map<string, PropostaScrapedData>> {
     // No Kubernetes as variáveis vêm do Secret como GOV_BR_USER/GOV_BR_PASS;
     // localmente (.env) usamos GOVBR_CPF/GOVBR_SENHA.
@@ -76,10 +105,12 @@ export class ComprasGovScraperService {
       const page = await browser.newPage();
 
       // Navigate to initial URL
-      await page.goto(
-        'https://cnetmobile.estaleiro.serpro.gov.br/comprasnet-web/seguro/fornecedor/compras',
-        { waitUntil: 'domcontentloaded' },
-      );
+      await page
+        .goto(
+          'https://cnetmobile.estaleiro.serpro.gov.br/comprasnet-web/seguro/fornecedor/compras',
+          { waitUntil: 'domcontentloaded', timeout: 30000 },
+        )
+        .catch(() => null);
       await new Promise((r) => setTimeout(r, 2000));
 
       let currentUrl = page.url();
@@ -93,37 +124,72 @@ export class ComprasGovScraperService {
           'Acesso bloqueado. Acessando portal de login do Compras.gov.br...',
         );
 
-        // Passa pelo portal oficial para gerar authorization_id válido
+        // Passa pelo portal oficial para gerar sessão/cookies válidos
         await page.goto(
           'https://www.comprasnet.gov.br/seguro/loginPortal.asp',
-          { waitUntil: 'domcontentloaded' },
+          { waitUntil: 'domcontentloaded', timeout: 30000 },
         );
 
-        // Expande o card "Fornecedor Brasileiro"
-        await page.evaluate(() => {
-          (window as any).mudaPerfilBotao(1);
-        });
-        await new Promise((r) => setTimeout(r, 1000));
+        // mudaPerfilBotao(1) submete o formulário para loginPortalFornecedor.asp (navegação completa)
+        await Promise.all([
+          page
+            .waitForNavigation({
+              waitUntil: 'domcontentloaded',
+              timeout: 30000,
+            })
+            .catch(() => null),
+          page
+            .evaluate(() => {
+              if (typeof (window as any).mudaPerfilBotao === 'function') {
+                (window as any).mudaPerfilBotao(1);
+              }
+            })
+            .catch(() => null),
+        ]);
 
-        // Clica no botão "Entrar com Gov.br"
-        await page.evaluate(() => {
-          const btn = Array.from(
-            document.querySelectorAll('.actions button'),
-          ).find((b) => b.textContent?.includes('Entrar com Gov.br'));
-          (btn as HTMLElement)?.click();
-        });
+        // Caso ainda não tenha navegado, garante que estamos em loginPortalFornecedor.asp
+        if (!page.url().includes('loginPortalFornecedor.asp')) {
+          await page
+            .goto(
+              'https://www.comprasnet.gov.br/seguro/loginPortalFornecedor.asp',
+              { waitUntil: 'domcontentloaded', timeout: 30000 },
+            )
+            .catch(() => null);
+        }
 
-        await page
-          .waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 30000 })
-          .catch(() => null);
+        // Clica no botão "Entrar com Gov.br" coordenado com waitForNavigation (evita Execution context destroyed)
+        await Promise.all([
+          page
+            .waitForNavigation({
+              waitUntil: 'domcontentloaded',
+              timeout: 30000,
+            })
+            .catch(() => null),
+          page
+            .evaluate(() => {
+              const btn = Array.from(
+                document.querySelectorAll('.actions button, button'),
+              ).find((b) => b.textContent?.includes('Entrar com Gov.br'));
+              (btn as HTMLElement)?.click();
+            })
+            .catch(() => null),
+        ]);
+
         currentUrl = page.url();
       }
 
       if (currentUrl.includes('sso.acesso.gov.br')) {
         this.logger.log('Realizando login no GOV.BR...');
-        await page
+        const accountInput = await page
           .waitForSelector('#accountId', { timeout: 15000 })
           .catch(() => null);
+        if (!accountInput) {
+          this.logger.warn(
+            'Campo #accountId não encontrado no GOV.BR (possível bloqueio ou mudança de página). Abortando scraping.',
+          );
+          return resultados;
+        }
+
         await page.focus('#accountId');
         await page.type('#accountId', cpf.replace(/\D/g, ''), { delay: 50 });
         await page
@@ -131,11 +197,20 @@ export class ComprasGovScraperService {
           .catch(() => null);
         const nextBtn = await page.$('#enter-account-id');
         if (nextBtn) {
-          await nextBtn.evaluate((b: any) => b.click());
+          await Promise.all([
+            page
+              .waitForNavigation({
+                waitUntil: 'domcontentloaded',
+                timeout: 15000,
+              })
+              .catch(() => null),
+            nextBtn.click().catch(() => null),
+          ]);
         } else {
           await page.keyboard.press('Enter');
         }
 
+        let loginSubmetido = false;
         try {
           await page.waitForSelector('#password', { timeout: 20000 });
           await page.focus('#password');
@@ -145,36 +220,63 @@ export class ComprasGovScraperService {
             .catch(() => null);
           const submitBtn = await page.$('#submit-button');
           if (submitBtn) {
-            await submitBtn.evaluate((b: any) => b.click());
+            await Promise.all([
+              page
+                .waitForNavigation({
+                  waitUntil: 'networkidle2',
+                  timeout: 60000,
+                })
+                .catch(() => null),
+              submitBtn.click().catch(() => null),
+            ]);
           } else {
-            await page.keyboard.press('Enter');
+            await Promise.all([
+              page
+                .waitForNavigation({
+                  waitUntil: 'networkidle2',
+                  timeout: 60000,
+                })
+                .catch(() => null),
+              page.keyboard.press('Enter').catch(() => null),
+            ]);
           }
-
-          await page
-            .waitForNavigation({ waitUntil: 'networkidle2', timeout: 60000 })
-            .catch(() => null);
+          loginSubmetido = true;
         } catch {
-          this.logger.error(
-            'Falha ao encontrar campo de senha. A tela atual pode estar exibindo um erro ou CAPTCHA.',
+          this.logger.warn(
+            'Campo de senha não exibido no GOV.BR (possível CAPTCHA ou verificação adicional). Mantendo dados sincronizados pela extensão.',
           );
-          try {
-            await page.screenshot({
+          await page
+            .screenshot({
               path: '/tmp/govbr_login_error.png',
               fullPage: true,
-            });
-            this.logger.error(
-              'Screenshot de erro salvo em /tmp/govbr_login_error.png',
-            );
-          } catch (e) {}
-          const html = await page.content();
-          this.logger.error('HTML dump parcial: ' + html.substring(0, 1000));
+            })
+            .catch(() => null);
+          return resultados;
+        }
+
+        if (!loginSubmetido || this.isUnauthenticatedUrl(page.url())) {
+          this.logger.warn(
+            `Login no GOV.BR não foi concluído (URL atual: ${page.url()}). Abortando scraping de Minhas Participações.`,
+          );
+          return resultados;
         }
 
         // Garante que aterrissou e depois volta para a página de propostas
-        await page.goto(
-          'https://cnetmobile.estaleiro.serpro.gov.br/comprasnet-web/seguro/fornecedor/compras',
-          { waitUntil: 'networkidle2' },
+        await page
+          .goto(
+            'https://cnetmobile.estaleiro.serpro.gov.br/comprasnet-web/seguro/fornecedor/compras',
+            { waitUntil: 'networkidle2', timeout: 30000 },
+          )
+          .catch(() => null);
+      }
+
+      // Valida se a SPA não redirecionou de volta para login / acesso não autorizado
+      await new Promise((r) => setTimeout(r, 1500));
+      if (this.isUnauthenticatedUrl(page.url())) {
+        this.logger.warn(
+          `Sessão não autenticada no Compras.gov.br (redirecionado para ${page.url()}). Abortando scraping de Minhas Participações.`,
         );
+        return resultados;
       }
 
       this.logger.log('Acessando Minhas Participações...');
@@ -185,8 +287,15 @@ export class ComprasGovScraperService {
         .catch(() => null);
       await new Promise((r) => setTimeout(r, 3000));
 
+      if (this.isUnauthenticatedUrl(page.url())) {
+        this.logger.warn(
+          `Sessão expirada ou bloqueada durante carregamento de Minhas Participações (${page.url()}).`,
+        );
+        return resultados;
+      }
+
       // Encontrar quantas linhas de pregões existem na tela inicial
-      const pregoesLength = await page.evaluate(() => {
+      const pregoesLength = await this.safeEvaluate(page, () => {
         const rows = document.querySelectorAll(
           '.p-datatable-tbody > tr, div.card-pregao, app-compra-item, .card, a.p-ripple',
         );
